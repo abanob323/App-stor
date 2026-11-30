@@ -1,0 +1,66 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // المالك = حساب Google المحدد + إيميل متحقق منه
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email == 'abanobjo323@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+    function okStr(v, max) { return v is string && v.size() <= max; }
+
+    // بيانات المتجر العامة: الكل يقرأ، المالك فقط يكتب
+    match /settings/{id} { allow read: if true; allow write: if isOwner(); }
+    match /cats/{id}     { allow read: if true; allow write: if isOwner(); }
+    match /prods/{id}    { allow read: if true; allow write: if isOwner(); }
+    match /revs/{id}     { allow read: if true; allow write: if isOwner(); }
+
+    // الطلبات: العميل ينشئ طلب جديد ويتابعه بمعرّفه العشوائي، المالك فقط يرى القائمة ويغيّر الحالة
+    match /orders/{id} {
+      allow get: if true;
+      allow list: if isOwner();
+      allow create: if request.resource.data.status == 'جديد'
+                    && okStr(request.resource.data.name, 100)
+                    && okStr(request.resource.data.phone, 20)
+                    && request.resource.data.items is list
+                    && request.resource.data.items.size() > 0
+                    && request.resource.data.items.size() <= 50
+                    && request.resource.data.total is number
+                    && request.resource.data.total >= 0;
+      allow update: if isOwner()
+                    || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cid']);
+      allow delete: if isOwner();
+    }
+
+    // حجوزات الصيانة: العميل ينشئ ويقدر يلغي حجزه (قبل بدء الفحص) فقط
+    match /books/{id} {
+      allow get: if true;
+      allow list: if isOwner();
+      allow create: if request.resource.data.status == 'تم الاستلام'
+                    && okStr(request.resource.data.name, 100)
+                    && okStr(request.resource.data.phone, 20)
+                    && okStr(request.resource.data.device, 200)
+                    && request.resource.data.price == 0
+                    && request.resource.data.parts == 0;
+      allow update: if isOwner()
+                    || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+                        && resource.data.status == 'تم الاستلام'
+                        && request.resource.data.status == 'ملغي');
+      allow delete: if isOwner();
+    }
+
+    // العملاء: المالك فقط يقرأ. العميل لا يقدر يغيّر حالة الحظر.
+    match /users/{id} {
+      allow read: if isOwner();
+      allow create: if (!('blocked' in request.resource.data) || request.resource.data.blocked == 0)
+                    && okStr(request.resource.data.name, 100)
+                    && okStr(request.resource.data.phone, 20);
+      allow update: if isOwner()
+                    || (request.resource.data.get('blocked', 0) == resource.data.get('blocked', 0)
+                        && okStr(request.resource.data.name, 100)
+                        && okStr(request.resource.data.phone, 20));
+      allow delete: if isOwner();
+    }
+  }
+}
